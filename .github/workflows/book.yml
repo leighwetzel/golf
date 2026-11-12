@@ -1,0 +1,60 @@
+name: Book tee time
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Date (YYYY-MM-DD)"
+        required: true
+      time:
+        description: "Tee time, Eastern (e.g. 8:00am or 13:30)"
+        required: true
+      players:
+        description: "Players"
+        type: choice
+        options: ["1", "2", "3", "4"]
+        default: "4"
+      carts:
+        description: "Carts"
+        type: choice
+        options: ["yes", "no"]
+        default: "yes"
+      mode:
+        description: "dry-run stops before Book Time; book really books"
+        type: choice
+        options: ["dry-run", "book"]
+        default: "dry-run"
+
+concurrency:
+  group: booking
+  cancel-in-progress: false
+
+jobs:
+  book:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Book
+        run: node book.mjs
+        env:
+          TEE_DATE: ${{ inputs.date }}
+          TEE_TIME: ${{ inputs.time }}
+          PLAYERS: ${{ inputs.players }}
+          CARTS: ${{ inputs.carts }}
+          MODE: ${{ inputs.mode }}
+          FOREUP_EMAIL: ${{ secrets.FOREUP_EMAIL }}
+          FOREUP_PASSWORD: ${{ secrets.FOREUP_PASSWORD }}
+      - name: Save screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: artifacts/
+          retention-days: 14
