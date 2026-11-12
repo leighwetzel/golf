@@ -67,6 +67,33 @@ async function pickAfterLabel(scope, label, value) {
   await el.click({ timeout: 10_000 });
 }
 
+// For error reports: where we are and what can be clicked (never includes typed values).
+async function describePage(page) {
+  try {
+    await fs.writeFile(`${OUT}/page.html`, await page.content());
+    const info = await page.evaluate(() => {
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const clickables = [...document.querySelectorAll('button, a, [role="button"], input[type="submit"]')]
+        .filter(vis)
+        .map((el) => `${el.tagName.toLowerCase()}${el.className ? '.' + String(el.className).trim().split(/\s+/).slice(0, 3).join('.') : ''}: "${(el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 40)}"`)
+        .filter((t) => !t.endsWith(': ""'))
+        .slice(0, 40);
+      const text = document.body.innerText.replace(/\s+/g, ' ').slice(0, 600);
+      return { url: location.href, title: document.title, clickables, text };
+    });
+    return [
+      `- URL: ${info.url}`,
+      `- Title: ${info.title}`,
+      `- Page text (start): ${info.text}`,
+      '',
+      'Clickable items:',
+      ...info.clickables.map((c) => `- \`${c}\``),
+    ].join('\n');
+  } catch (e) {
+    return `(could not read the page: ${e.message.split('\n')[0]})`;
+  }
+}
+
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
 page.setDefaultTimeout(20_000);
@@ -75,8 +102,14 @@ try {
   // 1. Booking page -> Member
   note('Opening the Oak Hills booking page');
   await page.goto(BOOKING_URL, { waitUntil: 'domcontentloaded' });
+  await page.waitForLoadState('networkidle', { timeout: 30_000 }).catch(() => {});
   await shot(page, 'start');
-  await page.getByText('Member', { exact: true }).first().click();
+  const member = page
+    .locator('button:visible, a:visible, [role="button"]:visible')
+    .filter({ hasText: /^\s*Member\s*$/i })
+    .first();
+  await member.waitFor({ state: 'visible', timeout: 30_000 });
+  await member.click();
 
   // 2. Log in
   note('Logging in');
@@ -88,7 +121,7 @@ try {
     await page.getByText('Booking as', { exact: false }).first().waitFor({ timeout: 20_000 });
   } catch {
     await shot(page, 'login-failed');
-    await finish('FAILED: login', 'Could not log in. The password may have changed, or the login screen looks different.');
+    await finish('FAILED: login', `Could not log in. The password may have changed, or the login screen looks different.\n\n### What the page showed\n\n${await describePage(page)}`);
   }
   note('Logged in');
   await shot(page, 'logged-in');
@@ -121,7 +154,7 @@ try {
   const n = await tileLoc.count();
   if (n === 0) {
     await shot(page, 'no-times');
-    await finish('FAILED: no tee times found', 'No tee times showed for that date (closed, not open yet, or the page layout changed).');
+    await finish('FAILED: no tee times found', `No tee times showed for that date (closed, not open yet, or the page layout changed).\n\n### What the page showed\n\n${await describePage(page)}`);
   }
   const tiles = [];
   for (let i = 0; i < n; i++) {
@@ -192,7 +225,8 @@ try {
 } catch (err) {
   await shot(page, 'error');
   note(`Error: ${err.message.split('\n')[0]}`);
-  await finish('FAILED: script error', 'A step did not go as expected. The screenshots show where it stopped.');
+  const diag = await describePage(page);
+  await finish('FAILED: script error', `A step did not go as expected.\n\n### What the page showed\n\n${diag}`);
 } finally {
   await browser.close();
 }
