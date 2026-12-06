@@ -234,9 +234,22 @@ try {
   note('Tapped Book Time');
   await page.waitForTimeout(4000);
   await shot(page, 'after-book-time');
-  const bodyText = (await page.locator('body').innerText()).toLowerCase();
-  if (/captcha|robot|verify you are human|unusual traffic/.test(bodyText)) {
-    await finish('FAILED: reCAPTCHA', 'The site rejected the booking as automated. Switch to the home-computer backup.');
+  // If Google shows its picture puzzle, a person has to answer it. The script never tries to.
+  const puzzle = page.locator('iframe[title*="challenge" i]');
+  if (await puzzle.isVisible().catch(() => false)) {
+    if (env.HEADED !== '1') {
+      await finish('FAILED: reCAPTCHA puzzle', 'Google asked for a picture puzzle and nobody was at the screen. Nothing was booked; the hold will expire.');
+    }
+    note('Picture puzzle shown; waiting for a person to answer it (up to 4 minutes)');
+    process.stdout.write('\x07\n>>> Solve the picture puzzle in the browser window to finish booking. <<<\n\x07');
+    try {
+      await puzzle.waitFor({ state: 'hidden', timeout: 240_000 });
+    } catch {
+      await finish('NOT BOOKED: puzzle not answered', 'The picture puzzle wasn\'t answered in time. Nothing was booked; the hold will expire.');
+    }
+    note('Puzzle answered');
+    await page.waitForTimeout(3000);
+    await shot(page, 'after-puzzle');
   }
 
   // 7. Names screen -> Submit
