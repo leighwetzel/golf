@@ -222,7 +222,15 @@ try {
   }
 
   // 6. Book Time (this is where reCAPTCHA is checked)
-  await box.getByRole('button', { name: 'Book Time' }).click();
+  // The page has hidden copies of this button; target the live one by its class.
+  const bookBtn = page.locator('button.js-book-button:visible').first();
+  try {
+    await bookBtn.click({ timeout: 8_000 });
+  } catch (e) {
+    // A normal click didn't land (something on top of it, or still animating). Log why, then click it directly.
+    note(`Normal click on Book Time didn't land: ${e.message.split('\n').slice(0, 4).join(' | ')}`);
+    await bookBtn.click({ force: true, timeout: 8_000 });
+  }
   note('Tapped Book Time');
   await page.waitForTimeout(4000);
   await shot(page, 'after-book-time');
@@ -258,7 +266,7 @@ try {
   if (req.mode !== 'book' || !log.includes('Tapped Book Time')) {
     await page.locator('.modal:visible').getByText('Close', { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
   }
-  note(`Error: ${err.message.split('\n')[0]}`);
+  note(`Error: ${err.message.split('\n').slice(0, 4).join(' | ')}`);
   const diag = await describePage(page);
   await finish('FAILED: script error', `A step did not go as expected.\n\n### What the page showed\n\n${diag}`);
 } finally {
