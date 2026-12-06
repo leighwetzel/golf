@@ -144,36 +144,49 @@ try {
   note('Logged in');
   await shot(page, 'logged-in');
 
-  // 3. Date, players, 18 holes
-  note(`Picking ${req.date}`);
+  // 3. Date, players, 18 holes. If the date isn't open yet (started a bit before 6:00 a.m. ET),
+  //    reload every few seconds for up to 5 minutes until its tee times appear.
   const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   const target = `${monthNames[month - 1]} ${year}`;
-  for (let i = 0; i < 13; i++) {
-    const shown = await page.getByText(/^(January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$/).first().innerText();
-    if (shown.trim() === target) break;
-    await page.locator('.datepicker .next, th.next').first().click();
-    await page.waitForTimeout(400);
+  const deadline = Date.now() + 5 * 60_000;
+  let tileLoc, n = 0, attempt = 0;
+  while (true) {
+    attempt++;
+    if (attempt === 1) note(`Picking ${req.date}`);
+    for (let i = 0; i < 13; i++) {
+      const shown = await page.getByText(/^(January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$/).first().innerText();
+      if (shown.trim() === target) break;
+      await page.locator('.datepicker .next, th.next').first().click();
+      await page.waitForTimeout(400);
+    }
+    const dayCell = page.locator('td.day:not(.old):not(.new)').filter({ hasText: new RegExp(`^\\s*${day}\\s*$`) }).first();
+    if (!/disabled/.test((await dayCell.getAttribute('class')) || '')) {
+      await dayCell.click();
+      await page.waitForTimeout(1500);
+      await pickAfterLabel(page, 'Players', String(req.players));
+      await pickAfterLabel(page, 'Holes', '18');
+      await page.waitForTimeout(2000);
+      tileLoc = page.locator('.time-tile');
+      if ((await tileLoc.count()) === 0) tileLoc = page.locator('.time');
+      n = await tileLoc.count();
+    }
+    if (n > 0) break;
+    if (Date.now() > deadline) {
+      await shot(page, 'no-times');
+      await finish('FAILED: no tee times found', `No tee times showed for that date after 5 minutes of trying (closed, not open yet, or the page layout changed).\n\n### What the page showed\n\n${await describePage(page)}`);
+    }
+    if (attempt === 1) note('Date not open yet; checking again every 3 seconds (up to 5 minutes)');
+    await page.waitForTimeout(3000);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+    // After a reload the site may ask Member/Public again.
+    const again = page.locator('button:visible, a:visible').filter({ hasText: /^\s*Member\s*$/i }).first();
+    if (await again.isVisible().catch(() => false)) { await again.click(); await page.waitForTimeout(1500); }
   }
-  await page
-    .locator('td.day:not(.old):not(.new)')
-    .filter({ hasText: new RegExp(`^\\s*${day}\\s*$`) })
-    .first()
-    .click();
-  await page.waitForTimeout(1500);
-
-  await pickAfterLabel(page, 'Players', String(req.players));
-  await pickAfterLabel(page, 'Holes', '18');
-  await page.waitForTimeout(2000);
+  if (attempt > 1) note(`Date opened after ${attempt} checks`);
   await shot(page, 'date-picked');
 
   // 4. Read the tee times and choose one
-  let tileLoc = page.locator('.time-tile');
-  if ((await tileLoc.count()) === 0) tileLoc = page.locator('.time');
-  const n = await tileLoc.count();
-  if (n === 0) {
-    await shot(page, 'no-times');
-    await finish('FAILED: no tee times found', `No tee times showed for that date (closed, not open yet, or the page layout changed).\n\n### What the page showed\n\n${await describePage(page)}`);
-  }
   const tiles = [];
   for (let i = 0; i < n; i++) {
     const t = parseTile(await tileLoc.nth(i).innerText().catch(() => ''));
