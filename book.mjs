@@ -200,7 +200,13 @@ try {
   await box.waitFor();
   note('Slot held; Book Time box open');
   await pickAfterLabel(box, 'Players', String(req.players));
-  await pickAfterLabel(box, 'Carts', req.carts ? 'Yes' : 'No');
+  // Carts aren't always offered (e.g. winter, cart-path-only days).
+  const hasCarts = (await box.locator('xpath=.//*[normalize-space(text())="Carts"]').count()) > 0;
+  if (hasCarts) {
+    await pickAfterLabel(box, 'Carts', req.carts ? 'Yes' : 'No');
+  } else {
+    note(`No cart option offered for this time${req.carts ? ' (you asked for a cart)' : ''}`);
+  }
   await shot(page, 'book-time-box');
 
   if (req.mode !== 'book') {
@@ -242,6 +248,10 @@ try {
   await finish('CHECK: unclear', 'Submit was tapped but no confirmation text was found. Check the screenshots and his email.');
 } catch (err) {
   await shot(page, 'error');
+  // If a Book Time box is open, close it so the held slot is released right away.
+  if (req.mode !== 'book' || !log.includes('Tapped Book Time')) {
+    await page.locator('.modal:visible').getByText('Close', { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+  }
   note(`Error: ${err.message.split('\n')[0]}`);
   const diag = await describePage(page);
   await finish('FAILED: script error', `A step did not go as expected.\n\n### What the page showed\n\n${diag}`);
