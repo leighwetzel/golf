@@ -47,6 +47,10 @@ async function finish(status, detail) {
   await fs.writeFile(`${OUT}/result.md`, summary);
   if (env.GITHUB_STEP_SUMMARY) await fs.appendFile(env.GITHUB_STEP_SUMMARY, summary + '\n');
   console.log('\n' + summary);
+  if (env.HEADED === '1' && process.stdin.isTTY) {
+    console.log('\nBrowser left open so you can look. Press Return to close it.');
+    await new Promise((r) => process.stdin.once('data', r));
+  }
   process.exit(status.startsWith('OK') ? 0 : 1);
 }
 
