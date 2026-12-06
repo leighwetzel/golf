@@ -199,12 +199,18 @@ try {
   const box = page.locator('.modal:visible').filter({ hasText: 'Book Time' }).first();
   await box.waitFor();
   note('Slot held; Book Time box open');
-  await pickAfterLabel(box, 'Players', String(req.players));
-  // Carts aren't always offered (e.g. winter, cart-path-only days).
-  const hasCarts = (await box.locator('xpath=.//*[normalize-space(text())="Carts"]').count()) > 0;
-  if (hasCarts) {
-    await pickAfterLabel(box, 'Carts', req.carts ? 'Yes' : 'No');
-  } else {
+  // The box marks its buttons with data-field / data-value (seen on the live page, Dec 6, 2026).
+  const pick = async (field, value) => {
+    const btn = box.locator(`[data-field="${field}"] [data-value="${value}"]`).first();
+    if (!(await btn.isVisible().catch(() => false))) return false;
+    if (!/\bactive\b/.test((await btn.getAttribute('class')) || '')) await btn.click();
+    return true;
+  };
+  if (!(await pick('players', String(req.players)))) {
+    throw new Error(`This time can't take ${req.players} player(s)`);
+  }
+  // Carts are hidden on some days (e.g. winter); then there's nothing to choose.
+  if (!(await pick('carts', req.carts ? 'yes' : 'no'))) {
     note(`No cart option offered for this time${req.carts ? ' (you asked for a cart)' : ''}`);
   }
   await shot(page, 'book-time-box');
