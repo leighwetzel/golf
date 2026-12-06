@@ -8,6 +8,7 @@
 
 import { chromium } from 'playwright';
 import fs from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { toMinutes, fmt, parseTile, pickTile } from './lib.mjs';
 
 const BOOKING_URL = 'https://foreupsoftware.com/index.php/booking/22739/11739#teetimes';
@@ -54,7 +55,19 @@ const dm = req.date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 if (!dm) throw new Error('Date must look like 2027-04-18');
 const wanted = toMinutes(req.time);
 if (![1, 2, 3, 4].includes(req.players)) throw new Error('Players must be 1-4');
-if (!env.FOREUP_EMAIL || !env.FOREUP_PASSWORD) throw new Error('Missing FOREUP_EMAIL / FOREUP_PASSWORD secrets');
+// On a Mac, the password can live in Keychain (service "golf-foreup") instead of an env variable.
+if (!env.FOREUP_PASSWORD && process.platform === 'darwin') {
+  try {
+    env.FOREUP_PASSWORD = execFileSync('security', ['find-generic-password', '-s', 'golf-foreup', '-w'], { encoding: 'utf8' }).trim();
+  } catch { /* not in Keychain */ }
+}
+if (!env.FOREUP_EMAIL && process.platform === 'darwin') {
+  try {
+    const info = execFileSync('security', ['find-generic-password', '-s', 'golf-foreup'], { encoding: 'utf8' });
+    env.FOREUP_EMAIL = (info.match(/"acct"<blob>="([^"]+)"/) || [])[1] || '';
+  } catch { /* not in Keychain */ }
+}
+if (!env.FOREUP_EMAIL || !env.FOREUP_PASSWORD) throw new Error('Missing FOREUP_EMAIL, or the password (env FOREUP_PASSWORD or Keychain item "golf-foreup")');
 const [year, month, day] = [Number(dm[1]), Number(dm[2]), Number(dm[3])];
 
 await fs.mkdir(OUT, { recursive: true });
@@ -94,7 +107,8 @@ async function describePage(page) {
   }
 }
 
-const browser = await chromium.launch({ headless: true });
+// HEADED=1 opens a visible browser window so you can watch it work.
+const browser = await chromium.launch({ headless: env.HEADED !== '1', slowMo: env.HEADED === '1' ? 250 : 0 });
 const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
 page.setDefaultTimeout(20_000);
 
